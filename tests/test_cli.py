@@ -1,4 +1,4 @@
-from tests.support import ShelfTestCase
+from tests.support import PROJECT_ROOT, ShelfTestCase
 
 
 class AddCommandTest(ShelfTestCase):
@@ -204,3 +204,93 @@ class ImportCommandTest(ShelfTestCase):
 
         self.assertEqual(result.returncode, 2)
         self.assertIn("usage: shelf import", result.stderr)
+
+    def test_a_book_already_on_the_shelf_is_skipped(self):
+        self.shelf("add", "Dune", "Frank Herbert")
+        path = self.write_csv("title,author\nDune,Frank Herbert\nKindred,Octavia E. Butler\n")
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'Skipped "Dune" by Frank Herbert (already on shelf as #1)',
+            "Added #2 [to-read] Kindred by Octavia E. Butler",
+            "Imported 1 book, skipped 1 duplicate.",
+        ])
+
+    def test_a_row_repeated_in_the_file_is_added_once(self):
+        path = self.write_csv("title,author\nDune,Frank Herbert\nDune,Frank Herbert\n")
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "Added #1 [to-read] Dune by Frank Herbert",
+            'Skipped "Dune" by Frank Herbert (already on shelf as #1)',
+            "Imported 1 book, skipped 1 duplicate.",
+        ])
+
+    def test_running_the_same_import_twice_adds_nothing_the_second_time(self):
+        path = self.write_csv("title,author\nDune,Frank Herbert\nKindred,Octavia E. Butler\n")
+        self.shelf("import", str(path))
+        before = self.shelf_path.read_text(encoding="utf-8")
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'Skipped "Dune" by Frank Herbert (already on shelf as #1)',
+            'Skipped "Kindred" by Octavia E. Butler (already on shelf as #2)',
+            "Imported 0 books, skipped 2 duplicates.",
+        ])
+        self.assertEqual(self.shelf_path.read_text(encoding="utf-8"), before)
+
+    def test_a_skip_names_the_id_the_repeated_book_was_actually_given(self):
+        # Regression: run() predicts the ids add_many will assign. On a shelf
+        # that already has books, the prediction must match the real id.
+        self.shelf("add", "Dune", "Frank Herbert")
+        self.shelf("add", "Kindred", "Octavia E. Butler")
+        path = self.write_csv("title,author\nPiranesi,Susanna Clarke\n  Piranesi , Susanna Clarke\n")
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "Added #3 [to-read] Piranesi by Susanna Clarke",
+            'Skipped "Piranesi" by Susanna Clarke (already on shelf as #3)',
+            "Imported 1 book, skipped 1 duplicate.",
+        ])
+        self.assertIn("#3 [to-read] Piranesi by Susanna Clarke", self.shelf("list").stdout)
+
+    def test_matching_is_exact(self):
+        self.shelf("add", "Piranesi", "Susanna Clarke")
+        path = self.write_csv(
+            "title,author\npiranesi,Susanna Clarke\nPiranesi,Someone Else\n"
+        )
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "Added #2 [to-read] piranesi by Susanna Clarke",
+            "Added #3 [to-read] Piranesi by Someone Else",
+            "Imported 2 books.",
+        ])
+
+    def test_importing_the_sample_file(self):
+        sample = (PROJECT_ROOT / "books.csv").read_text(encoding="utf-8")
+        path = self.write_csv(sample)
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "Added #1 [to-read] A Wizard of Earthsea by Ursula K. Le Guin",
+            "Added #2 [to-read] Piranesi by Susanna Clarke",
+            'Skipped "A Wizard of Earthsea" by Ursula K. Le Guin (already on shelf as #1)',
+            "Added #3 [to-read] I, Robot by Isaac Asimov",
+            "Added #4 [to-read] A Psalm for the Wild-Built by Becky Chambers",
+            'Skipped "Piranesi" by Susanna Clarke (already on shelf as #2)',
+            "Added #5 [to-read] The Fifth Season by N. K. Jemisin",
+            "Imported 5 books, skipped 2 duplicates.",
+        ])

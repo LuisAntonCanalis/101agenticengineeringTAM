@@ -45,9 +45,36 @@ def read_rows(path: str) -> list[tuple[str, str]]:
 
 def run(args: argparse.Namespace, store: Store) -> int:
     rows = read_rows(args.file)
-    books = store.add_many(rows)
-    for book in books:
-        print(f"Added {book}")
-    noun = "book" if len(books) == 1 else "books"
-    print(f"Imported {len(books)} {noun}.")
+    existing = store.load()
+    known = {(book.title, book.author): book.id for book in existing}
+    next_id = max((book.id for book in existing), default=0) + 1
+
+    # Decide every row first, so repeats inside the file are caught too.
+    new_rows = []
+    plan = []  # ("add", index into new_rows) or ("skip", title, author, id)
+    for title, author in rows:
+        key = (title, author)
+        if key in known:
+            plan.append(("skip", title, author, known[key]))
+        else:
+            known[key] = next_id + len(new_rows)
+            plan.append(("add", len(new_rows)))
+            new_rows.append(key)
+
+    added = store.add_many(new_rows) if new_rows else []
+    skipped = 0
+    for step in plan:
+        if step[0] == "add":
+            print(f"Added {added[step[1]]}")
+        else:
+            _, title, author, book_id = step
+            print(f'Skipped "{title}" by {author} (already on shelf as #{book_id})')
+            skipped += 1
+
+    noun = "book" if len(added) == 1 else "books"
+    summary = f"Imported {len(added)} {noun}"
+    if skipped:
+        dupes = "duplicate" if skipped == 1 else "duplicates"
+        summary += f", skipped {skipped} {dupes}"
+    print(summary + ".")
     return 0
