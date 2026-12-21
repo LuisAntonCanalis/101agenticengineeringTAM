@@ -37,6 +37,19 @@ class StoreTest(ShelfTestCase):
             set(data[0]), {"id", "title", "author", "status", "added_at", "finished_at"}
         )
 
+    def test_add_many_continues_ids_and_saves_once(self):
+        self.store.add("Kindred", "Octavia E. Butler")
+
+        with mock.patch.object(Store, "save", wraps=self.store.save) as save:
+            added = self.store.add_many([("Dune", "Frank Herbert"), ("Beloved", "Toni Morrison")])
+
+        save.assert_called_once()
+        self.assertEqual([(b.id, b.title, b.status) for b in added], [
+            (2, "Dune", "to-read"),
+            (3, "Beloved", "to-read"),
+        ])
+        self.assertEqual([b.id for b in Store(self.shelf_path).load()], [1, 2, 3])
+
     def test_finishing_a_book_records_when(self):
         book = self.store.add("Dune", "Frank Herbert")
         self.assertIsNone(book.finished_at)

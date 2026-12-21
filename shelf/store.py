@@ -62,6 +62,19 @@ class Store:
         self.save(books)
         return book
 
+    def add_many(self, rows: list[tuple[str, str]], status: str = "to-read") -> list[Book]:
+        """Add every (title, author) pair in order, with a single save."""
+        books = self.load()
+        next_id = max((book.id for book in books), default=0) + 1
+        added = []
+        for offset, (title, author) in enumerate(rows):
+            book = Book(id=next_id + offset, title=title, author=author)
+            book.move_to(status)
+            added.append(book)
+        books.extend(added)
+        self.save(books)
+        return added
+
     def move(self, book_id: int, status: str) -> Book:
         books = self.load()
         book = find(books, book_id)
