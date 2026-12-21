@@ -121,3 +121,86 @@ class UsageTest(ShelfTestCase):
 
         self.assertEqual(result.returncode, 2)
         self.assertIn("usage: shelf", result.stderr)
+
+
+class ImportCommandTest(ShelfTestCase):
+    def write_csv(self, text: str, name: str = "books.csv"):
+        path = self.home / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_import_adds_every_row_in_file_order(self):
+        path = self.write_csv(
+            "title,author\n"
+            "Dune,Frank Herbert\n"
+            '"I, Robot",Isaac Asimov\n'
+        )
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "Added #1 [to-read] Dune by Frank Herbert",
+            "Added #2 [to-read] I, Robot by Isaac Asimov",
+            "Imported 2 books.",
+        ])
+        self.assertEqual(self.shelf("list").stdout.splitlines(), [
+            "#1 [to-read] Dune by Frank Herbert",
+            "#2 [to-read] I, Robot by Isaac Asimov",
+        ])
+
+    def test_ids_continue_after_existing_books(self):
+        self.shelf("add", "Kindred", "Octavia E. Butler")
+        path = self.write_csv("title,author\nDune,Frank Herbert\n")
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.stdout.splitlines(), [
+            "Added #2 [to-read] Dune by Frank Herbert",
+            "Imported 1 book.",
+        ])
+
+    def test_values_are_trimmed_and_a_byte_order_mark_is_ignored(self):
+        path = self.write_csv("﻿title, author\n  Dune ,  Frank Herbert \n")
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0], "Added #1 [to-read] Dune by Frank Herbert")
+
+    def test_a_missing_file_is_an_error(self):
+        missing = self.home / "missing.csv"
+
+        result = self.shelf("import", str(missing))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, f"shelf: error: cannot read {missing}: no such file\n")
+        self.assertFalse(self.shelf_path.exists())
+
+    def test_a_wrong_header_is_an_error_and_changes_nothing(self):
+        self.shelf("add", "Kindred", "Octavia E. Butler")
+        before = self.shelf_path.read_text(encoding="utf-8")
+        path = self.write_csv("name,writer\nDune,Frank Herbert\n")
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, f'shelf: error: {path}: expected header "title,author"\n')
+        self.assertEqual(self.shelf_path.read_text(encoding="utf-8"), before)
+
+    def test_an_incomplete_row_is_an_error_and_nothing_is_imported(self):
+        path = self.write_csv("title,author\nDune,Frank Herbert\nKindred,\n")
+
+        result = self.shelf("import", str(path))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr, f"shelf: error: {path} line 3: title and author are required\n"
+        )
+        self.assertFalse(self.shelf_path.exists())
+
+    def test_import_without_a_file_is_a_usage_error(self):
+        result = self.shelf("import")
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage: shelf import", result.stderr)
